@@ -301,7 +301,7 @@
       padding: 9px 14px;
       border-radius: 12px;
       font-size: 13px;
-      z-index: 60;
+      z-index: 90;
       max-width: 92vw;
       text-align: center;
     }
@@ -320,6 +320,16 @@
       background: rgba(245, 158, 11, 0.18);
       border: 1px solid rgba(245, 158, 11, 0.65);
       color: #fde68a;
+    }
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 80;
+      background: rgba(0, 0, 0, 0.72);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
     }
     .debug-bar {
       margin-top: 8px;
@@ -344,6 +354,17 @@
   </header>
 
   <div id="toast" class="toast hidden"></div>
+
+  <div id="drawModal" class="modal-backdrop hidden">
+    <div class="card" style="width:100%;max-width:360px;margin:0;text-align:center">
+      <div class="h2" style="margin-bottom:6px">Предложение ничьей</div>
+      <div id="drawModalText" class="muted" style="margin-bottom:14px">Соперник предлагает ничью</div>
+      <div class="grid2">
+        <button class="btn green" id="btnModalAcceptDraw">✅ Принять</button>
+        <button class="btn danger" id="btnModalDeclineDraw">❌ Отклонить</button>
+      </div>
+    </div>
+  </div>
 
   <main>
     <section id="authGate" class="card hidden">
@@ -1016,7 +1037,7 @@
       return null;
     }
 
-    function settleMatch(outcome, reason = null) {
+    function settleMatch(outcome, reason = null, opts = {}) {
       if (game.settled) return;
       if (game.mode === "online" && game.roomId && game.settledRoomId === game.roomId) return;
       game.settled = true;
@@ -1030,8 +1051,11 @@
         if (outcome === "win") delta = rewards[game.botLvl] || 5;
         if (outcome === "loss") delta = -Math.max(2, Math.floor((rewards[game.botLvl] || 5) / 2));
       } else {
-        if (outcome === "win") { epicReason = getEpicReason(); delta = epicReason ? 100 : 50; }
-        if (outcome === "loss") delta = -10;
+        if (outcome === "win") {
+          if (opts.resignBonus) delta = Number(opts.resignBonus) || 50;
+          else { epicReason = getEpicReason(); delta = epicReason ? 100 : 50; }
+        }
+        if (outcome === "loss") delta = reason === "resign" ? -25 : -10;
       }
       const isEpic = Boolean(epicReason);
       me.mmr = Math.max(0, me.mmr + delta);
@@ -1080,28 +1104,18 @@
       game.moves += 1; game.turn = moverColor === "w" ? "b" : "w"; game.drawOffer = null;
       selected = null; legalMoves = []; coachHint = null; lastNetError = "нет";
 
-      let ended = false;
-      let winner = null;
-      let endReason = null;
-      let isDraw = false;
+      let ended = false, winner = null, endReason = null, isDraw = false;
 
       if (capturedKing) {
-        ended = true;
-        winner = moverColor;
-        endReason = "mate";
+        ended = true; winner = moverColor; endReason = "mate";
       } else {
         const sideToMove = game.turn;
         const inCheck = isKingInCheck(game.board, sideToMove);
         const canMove = hasAnySafeMove(game.board, sideToMove, game.castling);
         if (!canMove) {
           ended = true;
-          if (inCheck) {
-            winner = moverColor;
-            endReason = "mate";
-          } else {
-            isDraw = true;
-            endReason = "stalemate";
-          }
+          if (inCheck) { winner = moverColor; endReason = "mate"; }
+          else { isDraw = true; endReason = "stalemate"; }
         } else if (inCheck) {
           toast(sideToMove === "w" ? "ШАХ белым!" : "ШАХ чёрным!");
         }
@@ -1109,15 +1123,8 @@
 
       if (game.mode === "online" && game.roomId) {
         db.ref(`${DB_PATHS.rooms}/${game.roomId}`).update({
-          board: game.board,
-          castling: game.castling,
-          turn: game.turn,
-          moves: game.moves,
-          lastMove: game.lastMove,
-          wTime: game.wTime,
-          bTime: game.bTime,
-          lastClockTs: now,
-          drawOffer: null,
+          board: game.board, castling: game.castling, turn: game.turn, moves: game.moves, lastMove: game.lastMove,
+          wTime: game.wTime, bTime: game.bTime, lastClockTs: now, drawOffer: null,
           status: ended ? "finished" : "active",
           winner: ended ? winner : null,
           draw: ended && isDraw ? true : null,
@@ -1194,6 +1201,9 @@
       updateClocksUI();
 
       const drawBox = document.getElementById("drawOfferBox"), drawRespond = document.getElementById("drawRespondBtns");
+      const drawModal = document.getElementById("drawModal"), drawModalText = document.getElementById("drawModalText");
+      const showIncomingDraw = game.status === "active" && game.mode === "online" && game.drawOffer && game.drawOffer !== game.myColor;
+
       if (game.status === "active" && game.mode === "online" && game.drawOffer) {
         drawBox.classList.remove("hidden");
         if (game.drawOffer === game.myColor) {
@@ -1205,6 +1215,15 @@
         }
       } else drawBox.classList.add("hidden");
 
+      if (drawModal) {
+        if (showIncomingDraw) {
+          drawModalText.textContent = `${game.oppName || "Соперник"} предлагает ничью`;
+          drawModal.classList.remove("hidden");
+        } else {
+          drawModal.classList.add("hidden");
+        }
+      }
+
       const banner = document.getElementById("endBanner");
       if (game.status === "active") {
         banner.classList.add("hidden");
@@ -1214,7 +1233,7 @@
         banner.textContent = game.endReason === "mate" ? (game.status === "win" ? "МАТ! Вы победили" : "МАТ! Вы проиграли")
           : game.endReason === "stalemate" ? "ПАТ! Ничья"
           : game.endReason === "timeout" ? (game.status === "win" ? "Время соперника вышло! Победа" : "Время вышло! Поражение")
-          : game.endReason === "resign" ? (game.status === "win" ? "Соперник сдался! Победа" : "Вы сдались")
+          : game.endReason === "resign" ? (game.status === "win" ? "Соперник сдался! Победа (+50 MMR)" : "Вы сдались (-25 MMR)")
           : game.status === "win" ? "Победа" : game.status === "loss" ? "Поражение" : game.status === "draw" ? "Ничья" : "Партия отменена";
         document.getElementById("gameStatus").textContent = "Партия завершена";
       }
@@ -1396,8 +1415,10 @@
         game.oppMmr = resolvedColor === "w" ? r.blackMmr : r.whiteMmr;
 
         if (r.status === "finished" && !game.settled && game.settledRoomId !== roomId) {
-          if (r.resignedBy) settleMatch(r.resignedBy === resolvedColor ? "loss" : "win", "resign");
-          else if (r.winner) settleMatch(r.winner === resolvedColor ? "win" : "loss", r.endReason || "mate");
+          if (r.resignedBy) {
+            const iResigned = r.resignedBy === resolvedColor;
+            settleMatch(iResigned ? "loss" : "win", "resign", { resignBonus: iResigned ? 0 : (Number(r.resignBonus) || 50) });
+          } else if (r.winner) settleMatch(r.winner === resolvedColor ? "win" : "loss", r.endReason || "mate");
           else if (r.draw) settleMatch("draw", r.endReason || "draw");
           else { game.status = "aborted"; game.settled = true; game.settledRoomId = roomId; clearActiveSaves(); }
         } else if (r.status === "active") { game.status = "active"; game.settled = false; }
@@ -1553,13 +1574,14 @@
       if (game.mode === "online" && game.roomId) {
         const winner = game.myColor === "w" ? "b" : "w";
         db.ref(`${DB_PATHS.rooms}/${game.roomId}`).update({
-          status: "finished", resignedBy: game.myColor, winner, endReason: "resign", drawOffer: null, finishedAt: Date.now()
+          status: "finished", resignedBy: game.myColor, resignPenalty: -25, resignBonus: 50,
+          winner, endReason: "resign", drawOffer: null, finishedAt: Date.now()
         }).catch((err) => { lastNetError = err?.code || err?.message || "err"; updateDebugBar(); });
       }
       settleMatch("loss", "resign"); renderBoard();
     };
 
-    document.getElementById("btnDraw").onclick = () => {
+    function sendDrawOffer() {
       if (game.status !== "active" || drawBusy) return;
       if (game.mode === "bot") { settleMatch("draw", "draw"); renderBoard(); return; }
       if (!game.roomId) { toast("Нет ID комнаты для ничьей"); return; }
@@ -1568,23 +1590,29 @@
         .then(() => { game.drawOffer = game.myColor; prevDrawOffer = game.myColor; lastOfferLog = game.myColor; toast("Предложение ничьей отправлено сопернику"); })
         .catch((err) => { lastNetError = err?.code || err?.message || "err"; toast("Ничья не отправлена: " + lastNetError); })
         .finally(() => { drawBusy = false; renderBoard(); });
-    };
+    }
 
-    document.getElementById("btnAcceptDraw").onclick = () => {
+    function acceptDrawOffer() {
       if (game.status !== "active" || game.mode !== "online" || !game.roomId || drawBusy) return;
       if (!game.drawOffer || game.drawOffer === game.myColor) return;
       drawBusy = true;
       db.ref(`${DB_PATHS.rooms}/${game.roomId}`).update({ status: "finished", draw: true, drawOffer: null, endReason: "draw", finishedAt: Date.now() })
         .catch((err) => { lastNetError = err?.code || err?.message || "err"; toast("Ошибка принятия ничьей: " + lastNetError); })
         .finally(() => { drawBusy = false; settleMatch("draw", "draw"); renderBoard(); });
-    };
+    }
 
-    document.getElementById("btnDeclineDraw").onclick = () => {
+    function declineDrawOffer() {
       if (game.mode !== "online" || !game.roomId) return;
       game.drawOffer = null; prevDrawOffer = null;
       db.ref(`${DB_PATHS.rooms}/${game.roomId}`).update({ drawOffer: null }).catch((err) => { lastNetError = err?.code || err?.message || "err"; });
       renderBoard(); toast("Вы отклонили ничью");
-    };
+    }
+
+    document.getElementById("btnDraw").onclick = sendDrawOffer;
+    document.getElementById("btnAcceptDraw").onclick = acceptDrawOffer;
+    document.getElementById("btnDeclineDraw").onclick = declineDrawOffer;
+    document.getElementById("btnModalAcceptDraw").onclick = acceptDrawOffer;
+    document.getElementById("btnModalDeclineDraw").onclick = declineDrawOffer;
 
     document.getElementById("btnSkipPost").onclick = () => { if (game.status !== "active") switchTab("play"); };
 
