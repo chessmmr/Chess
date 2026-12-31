@@ -176,6 +176,7 @@
         0 14px 28px rgba(0, 0, 0, 0.5),
         inset 0 2px 0 rgba(255, 255, 255, 0.22);
       user-select: none;
+      touch-action: manipulation;
     }
     .sq {
       width: 100%;
@@ -188,6 +189,7 @@
       cursor: pointer;
       position: relative;
       padding: 6%;
+      touch-action: manipulation;
     }
     .sq.light {
       background: linear-gradient(145deg, var(--light-hi), var(--light-sq));
@@ -240,7 +242,7 @@
         drop-shadow(0 5px 4px rgba(0, 0, 0, 0.65))
         drop-shadow(0 1px 0 rgba(255, 255, 255, 0.22));
     }
-    .piece-3d svg { width: 92%; height: 92%; display: block; }
+    .piece-3d svg { width: 92%; height: 92%; display: block; pointer-events: none; }
 
     .list-item {
       display: flex;
@@ -301,7 +303,7 @@
       padding: 9px 14px;
       border-radius: 12px;
       font-size: 13px;
-      z-index: 90;
+      z-index: 95;
       max-width: 92vw;
       text-align: center;
     }
@@ -326,11 +328,12 @@
       inset: 0;
       z-index: 80;
       background: rgba(0, 0, 0, 0.72);
-      display: flex;
+      display: none;
       align-items: center;
       justify-content: center;
       padding: 16px;
     }
+    .modal-backdrop.open { display: flex; }
     .debug-bar {
       margin-top: 8px;
       padding: 7px 10px;
@@ -355,7 +358,7 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <div id="drawModal" class="modal-backdrop hidden">
+  <div id="drawModal" class="modal-backdrop">
     <div class="card" style="width:100%;max-width:360px;margin:0;text-align:center">
       <div class="h2" style="margin-bottom:6px">Предложение ничьей</div>
       <div id="drawModalText" class="muted" style="margin-bottom:14px">Соперник предлагает ничью</div>
@@ -682,13 +685,13 @@
     document.documentElement.dataset.theme = theme;
 
     firebase.initializeApp({
-      apiKey: "AIzaSyCMA3rUd_r88LRALzFGOmI051bqU0-lFIY",
-      authDomain: "anonim-51fae.firebaseapp.com",
-      databaseURL: "https://anonim-51fae-default-rtdb.europe-west1.firebasedatabase.app",
-      projectId: "anonim-51fae",
-      storageBucket: "anonim-51fae.firebasestorage.app",
-      messagingSenderId: "1058710748439",
-      appId: "1:1058710748439:web:6028ca02fc1dc3891d0b52"
+      apiKey: "AIzaSyCgPCvwnb9h4_NeYxWaC2sK4LkhMmY1kd4",
+      authDomain: "chess-mmr.firebaseapp.com",
+      databaseURL: "https://chess-mmr-default-rtdb.europe-west1.firebasedatabase.app",
+      projectId: "chess-mmr",
+      storageBucket: "chess-mmr.firebasestorage.app",
+      messagingSenderId: "953616179513",
+      appId: "1:953616179513:web:12226ba07cf2e1080b08e8"
     });
     const db = firebase.database();
 
@@ -1166,6 +1169,19 @@
       } else { persistLocalSave(); renderBoard(); }
     }
 
+    function syncDrawModal() {
+      const modal = document.getElementById("drawModal");
+      const text = document.getElementById("drawModalText");
+      if (!modal) return;
+      const incoming = game.status === "active" && game.mode === "online" && game.drawOffer && game.drawOffer !== game.myColor;
+      if (incoming) {
+        if (text) text.textContent = `${game.oppName || "Соперник"} предлагает ничью`;
+        modal.classList.add("open");
+      } else {
+        modal.classList.remove("open");
+      }
+    }
+
     function renderBoard() {
       const wrap = document.getElementById("board"); if (!wrap) return;
       game.board = normalizeBoard(game.board); game.castling = normalizeCastling(game.castling);
@@ -1201,9 +1217,6 @@
       updateClocksUI();
 
       const drawBox = document.getElementById("drawOfferBox"), drawRespond = document.getElementById("drawRespondBtns");
-      const drawModal = document.getElementById("drawModal"), drawModalText = document.getElementById("drawModalText");
-      const showIncomingDraw = game.status === "active" && game.mode === "online" && game.drawOffer && game.drawOffer !== game.myColor;
-
       if (game.status === "active" && game.mode === "online" && game.drawOffer) {
         drawBox.classList.remove("hidden");
         if (game.drawOffer === game.myColor) {
@@ -1215,14 +1228,7 @@
         }
       } else drawBox.classList.add("hidden");
 
-      if (drawModal) {
-        if (showIncomingDraw) {
-          drawModalText.textContent = `${game.oppName || "Соперник"} предлагает ничью`;
-          drawModal.classList.remove("hidden");
-        } else {
-          drawModal.classList.add("hidden");
-        }
-      }
+      syncDrawModal();
 
       const banner = document.getElementById("endBanner");
       if (game.status === "active") {
@@ -1586,8 +1592,9 @@
       if (game.mode === "bot") { settleMatch("draw", "draw"); renderBoard(); return; }
       if (!game.roomId) { toast("Нет ID комнаты для ничьей"); return; }
       drawBusy = true; lastNetError = "нет"; renderGameControls();
-      db.ref(`${DB_PATHS.rooms}/${game.roomId}`).update({ drawOffer: game.myColor })
-        .then(() => { game.drawOffer = game.myColor; prevDrawOffer = game.myColor; lastOfferLog = game.myColor; toast("Предложение ничьей отправлено сопернику"); })
+      const offerColor = game.myColor || "w";
+      db.ref(`${DB_PATHS.rooms}/${game.roomId}`).update({ drawOffer: offerColor, drawOfferTs: Date.now() })
+        .then(() => { game.drawOffer = offerColor; prevDrawOffer = offerColor; lastOfferLog = offerColor; toast("Предложение ничьей отправлено сопернику"); })
         .catch((err) => { lastNetError = err?.code || err?.message || "err"; toast("Ничья не отправлена: " + lastNetError); })
         .finally(() => { drawBusy = false; renderBoard(); });
     }
