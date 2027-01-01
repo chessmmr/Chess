@@ -566,6 +566,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
   <script>
+    const BUILD_TAG = "v2_20270101_fixed";
     const ADMIN_CODE = "1985";
 
     const DB_PATHS = {
@@ -585,8 +586,23 @@
       theme: "chess_v2_theme",
       admin: "chess_v2_admin",
       authed: "chess_v2_authed",
-      accKey: "chess_v2_acc_key"
+      accKey: "chess_v2_acc_key",
+      build: "chess_v2_build_tag"
     };
+
+    // Одноразовый сброс старых онлайн-сессий при смене сборки
+    try {
+      if (localStorage.getItem(STORAGE_KEYS.build) !== BUILD_TAG) {
+        localStorage.removeItem(STORAGE_KEYS.onlineSave);
+        localStorage.setItem(STORAGE_KEYS.build, BUILD_TAG);
+      }
+      const u = new URL(location.href);
+      if (u.searchParams.get("v") !== BUILD_TAG && !sessionStorage.getItem("chess_v2_reloaded_" + BUILD_TAG)) {
+        sessionStorage.setItem("chess_v2_reloaded_" + BUILD_TAG, "1");
+        u.searchParams.set("v", BUILD_TAG);
+        location.replace(u.toString());
+      }
+    } catch (_) {}
 
     const RANKS = [
       { name: "Новичок", min: 0, max: 500 },
@@ -619,7 +635,7 @@
         el.textContent = `mode=bot | turn=${game.turn} | status=${game.status} | db=${dbOnline ? "ok" : "off"} | tap=${lastTapInfo}`;
         return;
       }
-      el.textContent = `mode=online | db=${dbOnline ? "ok" : "off"} | room=${game.roomId ? game.roomId.slice(-8) : "нет"} | me=${game.myColor} | turn=${game.turn} | offer=${game.drawOffer || "-"} | lastOffer=${lastOfferLog} | snap=${roomSnapCount} | err=${lastNetError} | tap=${lastTapInfo}`;
+      el.textContent = `mode=online | db=${dbOnline ? "ok" : "off"} | room=${game.roomId || "нет"} | me=${game.myColor} | turn=${game.turn} | offer=${game.drawOffer || "-"} | lastOffer=${lastOfferLog} | snap=${roomSnapCount} | err=${lastNetError} | tap=${lastTapInfo}`;
     }
 
     function parseTimeControl(tc) {
@@ -724,6 +740,9 @@
         dbOnline = true; connectedOnce = true; clearTimeout(watchdog);
         connPill.textContent = "Онлайн v2"; connPill.className = "pill ok";
         bindPresence(); cleanupOldGuestPresence(); syncProfile(); syncAccountProgress(); updateResumeCard();
+        if (game.mode === "online" && game.roomId && !onlineUnSub) {
+          attachOnlineRoom(game.roomId, game.myColor, game.tc);
+        }
       } else {
         dbOnline = false;
         if (connectedOnce) { connPill.textContent = "Переподкл..."; connPill.className = "pill off"; }
@@ -1394,7 +1413,7 @@
       const cb = (snap) => {
         roomSnapCount += 1;
         const r = snap.val(); game.roomReady = true;
-        if (!r) { lastNetError = "room_missing"; toast("Комната не найдена в базе"); renderBoard(); return; }
+        if (!r) { lastNetError = "room_missing"; renderBoard(); return; }
 
         const resolvedColor = r.white === cid ? "w" : (r.black === cid ? "b" : (color || game.myColor || "w"));
         game.myColor = resolvedColor;
@@ -1430,12 +1449,16 @@
         } else if (r.status === "active") { game.status = "active"; game.settled = false; }
         persistLocalSave(); refreshCoachHint(); renderBoard(); scheduleAdminAutoPlay();
       };
-      ref.on("value", cb);
-      onlineUnSub = () => ref.off("value", cb);
+      const onErr = (err) => {
+        lastNetError = err?.code || err?.message || "listener_err";
+        updateDebugBar();
+      };
+      ref.on("value", cb, onErr);
+      onlineUnSub = () => { ref.off("value", cb); onlineUnSub = null; };
     }
 
     function startBotGame(savedGame = null) {
-      if (onlineUnSub) { onlineUnSub(); onlineUnSub = null; }
+      if (onlineUnSub) { onlineUnSub(); }
       clearTimeout(botMoveTimer); drawBusy = false; prevDrawOffer = null; lastNetError = "нет"; lastTapInfo = "-";
       const lvl = Number(document.querySelector("#botChips .chip.active")?.dataset.lvl || 1);
       const tc = document.querySelector("#tcChips .chip.active")?.dataset.tc || "3+0";
