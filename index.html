@@ -566,7 +566,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
   <script>
-    const BUILD_TAG = "v2_20270101_fixed";
+    const BUILD_TAG = "v2_20270101_sync";
     const ADMIN_CODE = "1985";
 
     const DB_PATHS = {
@@ -590,7 +590,6 @@
       build: "chess_v2_build_tag"
     };
 
-    // Одноразовый сброс старых онлайн-сессий при смене сборки
     try {
       if (localStorage.getItem(STORAGE_KEYS.build) !== BUILD_TAG) {
         localStorage.removeItem(STORAGE_KEYS.onlineSave);
@@ -1360,7 +1359,7 @@
           const blackPlayer = myColor === "b" ? { cid, nick: me.nick, mmr: me.mmr } : opp;
 
           const { baseMs, incMs } = parseTimeControl(tc);
-          const roomId = "room_" + [cid, opp.cid].sort().join("_") + "_" + Date.now().toString(36);
+          const roomId = "room_v2_" + [cid, opp.cid].sort().join("_") + "_" + Date.now().toString(36);
           const roomData = {
             id: roomId, tc,
             white: whitePlayer.cid, black: blackPlayer.cid,
@@ -1452,8 +1451,15 @@
       const onErr = (err) => {
         lastNetError = err?.code || err?.message || "listener_err";
         updateDebugBar();
+        toast("Ошибка чтения комнаты: " + lastNetError);
       };
       ref.on("value", cb, onErr);
+      ref.once("value", (s) => {
+        if (!s.exists()) {
+          lastNetError = "no_room_in_db";
+          updateDebugBar();
+        }
+      }, onErr);
       onlineUnSub = () => { ref.off("value", cb); onlineUnSub = null; };
     }
 
