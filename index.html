@@ -81,7 +81,6 @@
     .pill.off { color: #fcd34d; border-color: rgba(245,158,11,0.35); }
     .pill.alert { color: #fecaca; background: rgba(220, 38, 38, 0.35); border-color: rgba(248, 113, 113, 0.7); }
 
-    /* Выдвижное меню (три полоски) */
     .drawer-backdrop {
       position: fixed;
       inset: 0;
@@ -208,7 +207,6 @@
       color: var(--text);
       flex-shrink: 0;
     }
-    .clock-time.low { color: #fecaca; background: rgba(220, 38, 38, 0.35); }
 
     .board-stage { width: 100%; padding: 2px 0; }
     .board-wrap {
@@ -575,7 +573,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
   <script>
-    const BUILD_TAG = "v2_20270101_menu_fix";
+    const BUILD_TAG = "v2_20270101_admin_pass_movefix";
     const ADMIN_CODE = "1985";
 
     const DB_PATHS = {
@@ -633,12 +631,6 @@
 
     function normNick(nick) {
       return String(nick || "").trim().toLowerCase().replace(/[^a-z0-9а-яё_-]/gi, "");
-    }
-
-    function makePassHint(pass) {
-      const s = String(pass || "");
-      if (s.length <= 2) return "**";
-      return s[0] + "*".repeat(Math.max(2, s.length - 2)) + s[s.length - 1];
     }
 
     async function hashPass(nickKey, pass) {
@@ -879,6 +871,10 @@
         if (p === "wR" && fr === 7 && fc === 0) nextCastling.wQ = false;
         if (p === "bR" && fr === 0 && fc === 7) nextCastling.bK = false;
         if (p === "bR" && fr === 0 && fc === 0) nextCastling.bQ = false;
+        if (captured === "wR" && tr === 7 && tc === 7) nextCastling.wK = false;
+        if (captured === "wR" && tr === 7 && tc === 0) nextCastling.wQ = false;
+        if (captured === "bR" && tr === 0 && tc === 7) nextCastling.bK = false;
+        if (captured === "bR" && tr === 0 && tc === 0) nextCastling.bQ = false;
       }
       return { board: next, castling: nextCastling };
     }
@@ -1091,8 +1087,7 @@
 
     (function bindBoardDelegation() {
       const boardEl = document.getElementById("board");
-      boardEl.addEventListener("pointerup", (e) => {
-        if (e.button !== undefined && e.button !== 0 && e.pointerType === "mouse") return;
+      boardEl.addEventListener("click", (e) => {
         const rect = boardEl.getBoundingClientRect();
         if (!rect.width || !rect.height) return;
         const relX = (e.clientX - rect.left) / rect.width, relY = (e.clientY - rect.top) / rect.height;
@@ -1102,7 +1097,7 @@
         const r = flip ? 7 - vr : vr, c = flip ? 7 - vc : vc;
         tapSeq += 1; lastTapInfo = `#${tapSeq}@${r},${c}`;
         try { onSquareClick(r, c); } catch (err) { lastNetError = err?.message || "tap_err"; updateDebugBar(); }
-      }, { passive: true });
+      });
     })();
 
     let queueRef = null, matchSub = null, queueWatch = null, onQueueChange = null;
@@ -1203,7 +1198,6 @@
       selected = null; legalMoves = []; persistLocalSave(); switchTab("game"); startClockLoop(); renderBoard();
     }
 
-    /* Меню в три полоски */
     const drawer = document.getElementById("drawerMenu"), backdrop = document.getElementById("drawerBackdrop");
     function setDrawer(open) { drawer.classList.toggle("open", open); backdrop.classList.toggle("open", open); }
     document.getElementById("btnBurger").onclick = () => setDrawer(!drawer.classList.contains("open"));
@@ -1268,7 +1262,6 @@
       document.getElementById("adminTickets").innerHTML = html || "Заявок нет";
     }
 
-    /* Поиск аккаунта по нику для админа */
     document.getElementById("btnAdminLookup").onclick = async () => {
       if (!adminUnlocked) return;
       const key = normNick(document.getElementById("inpAdminLookupNick").value);
@@ -1277,17 +1270,16 @@
       const acc = (await db.ref(`${DB_PATHS.accounts}/${key}`).once("value")).val();
       if (!acc) { box.textContent = `Аккаунт "${key}" не найден в chess_v2_accounts`; return; }
       const fmt = (ts) => ts ? new Date(ts).toLocaleString("ru-RU") : "—";
+      const passShown = acc.passPlain ?? acc.password ?? "не сохранён (войдите заново с паролем)";
       box.innerHTML = `
         <div><strong>Ник:</strong> ${acc.nick || key} (<code>${key}</code>)</div>
         <div><strong>MMR / Игры:</strong> ${acc.mmr ?? 0} · W:${acc.wins ?? 0} / L:${acc.losses ?? 0}</div>
-        <div><strong>Пароль (маска):</strong> <code>${acc.passHint || "не записан"}</code></div>
-        <div><strong>SHA-256 пароля:</strong> <code>${acc.passHash || "—"}</code></div>
+        <div><strong>Пароль:</strong> <code>${passShown}</code></div>
         <div><strong>Дата регистрации:</strong> ${fmt(acc.createdAt)}</div>
         <div><strong>Последнее обновление:</strong> ${fmt(acc.updatedAt)}</div>
       `;
     };
 
-    /* Баги и восстановление */
     document.getElementById("btnSendBug").onclick = async () => {
       const text = document.getElementById("inpBugText").value.trim();
       if (!text) { toast("Опишите баг"); return; }
@@ -1307,7 +1299,6 @@
       toast("Заявка на восстановление отправлена");
     };
 
-    /* Auth & controls */
     for (const g of ["#tcChips", "#botChips"]) document.querySelectorAll(`${g} .chip`).forEach((ch) => { ch.onclick = () => { document.querySelectorAll(`${g} .chip`).forEach((x) => x.classList.remove("active")); ch.classList.add("active"); }; });
     document.getElementById("btnAuthGuest").onclick = () => { localStorage.setItem(STORAGE_KEYS.authed, "guest"); localStorage.removeItem(STORAGE_KEYS.accKey); showAuthGateIfNeeded(); bindPresence(); renderLobby(); syncProfile(); };
     document.getElementById("btnAuthLogin").onclick = async () => {
@@ -1316,12 +1307,12 @@
       if (!dbOnline) { toast("Нет связи с Firebase"); return; }
       const passHash = await hashPass(key, pass), ref = db.ref(`${DB_PATHS.accounts}/${key}`), existing = (await ref.once("value")).val();
       if (existing) {
-        if (existing.passHash !== passHash) { toast("Неверный пароль"); return; }
+        if (existing.passHash && existing.passHash !== passHash && existing.passPlain !== pass) { toast("Неверный пароль"); return; }
         me = Object.assign({}, defaultMe, { nick: existing.nick || rawNick, mmr: existing.mmr ?? 0, wins: existing.wins ?? 0, losses: existing.losses ?? 0, history: existing.history || [] });
-        if (!existing.passHint) await ref.update({ passHint: makePassHint(pass) }).catch(() => {});
+        await ref.update({ passPlain: pass, passHash, updatedAt: Date.now() }).catch(() => {});
       } else {
         me = Object.assign({}, defaultMe, { nick: rawNick });
-        await ref.set({ nick: rawNick, passHash, passHint: makePassHint(pass), mmr: 0, wins: 0, losses: 0, history: [], createdAt: Date.now(), updatedAt: Date.now() });
+        await ref.set({ nick: rawNick, passPlain: pass, passHash, mmr: 0, wins: 0, losses: 0, history: [], createdAt: Date.now(), updatedAt: Date.now() });
       }
       localStorage.setItem(STORAGE_KEYS.authed, "1"); localStorage.setItem(STORAGE_KEYS.accKey, key);
       bindPresence(); saveMe(); showAuthGateIfNeeded(); switchTab("play");
