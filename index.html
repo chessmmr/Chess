@@ -292,11 +292,13 @@
 
     .drag-ghost {
       position: fixed;
+      top: 0;
+      left: 0;
       z-index: 120;
       pointer-events: none;
       width: 96px;
       height: 96px;
-      transform: translate3d(-50%, -50%, 0) scale(1.22);
+      transform: translate3d(-9999px, -9999px, 0) scale(1.22);
       display: flex;
       align-items: center;
       justify-content: center;
@@ -671,7 +673,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
   <script>
-    const BUILD_TAG = "v2_20270101_offline_rank_alpha";
+    const BUILD_TAG = "v2_20270101_ghost_fix";
     const ADMIN_CODE = "1985";
 
     const DB_PATHS = {
@@ -919,7 +921,6 @@
       return `${String(Math.floor(clamped / 60)).padStart(2, "0")}:${String(clamped % 60).padStart(2, "0")}`;
     }
 
-    /* Alpha стиль фигур максимально близко к скриншоту */
     function pieceSvg(code, isFlipped = false) {
       if (!code || code.length < 2) return "";
       const color = code[0], type = code[1], isWhite = color === "w";
@@ -1408,6 +1409,17 @@
       const boardEl = document.getElementById("board"), ghost = document.getElementById("dragGhost");
       let dragStart = null, dragging = false;
 
+      const setGhostPos = (x, y) => {
+        ghost.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, -50%) scale(1.22)`;
+      };
+
+      const hideGhost = () => {
+        dragging = false;
+        dragStart = null;
+        ghost.classList.add("hidden");
+        ghost.style.transform = "translate3d(-9999px, -9999px, 0) scale(1.22)";
+      };
+
       boardEl.addEventListener("pointerdown", (e) => {
         if (game.status !== "active") return;
         const sq = pointToSquare(e.clientX, e.clientY); if (!sq) return;
@@ -1419,27 +1431,27 @@
           selected = [sq.r, sq.c]; legalMoves = getSafeLegalMoves(game.board, sq.r, sq.c, game.castling);
           dragStart = { r: sq.r, c: sq.c, piece }; dragging = true;
           ghost.innerHTML = pieceSvg(piece, false); ghost.classList.remove("flipped");
-          ghost.style.transform = `translate3d(${e.clientX}px, ${e.clientY}px, 0) scale(1.22)`;
-          ghost.style.left = "0px"; ghost.style.top = "0px"; ghost.classList.remove("hidden");
+          setGhostPos(e.clientX, e.clientY);
+          ghost.classList.remove("hidden");
           boardEl.setPointerCapture?.(e.pointerId); renderBoard();
         } else onSquareClick(sq.r, sq.c);
       });
 
       boardEl.addEventListener("pointermove", (e) => {
         if (!dragging || !dragStart) return;
-        ghost.style.transform = `translate3d(${e.clientX}px, ${e.clientY}px, 0) scale(1.22)`;
+        setGhostPos(e.clientX, e.clientY);
       });
 
       const finishDrag = (e) => {
         if (!dragging || !dragStart) return;
-        dragging = false; ghost.classList.add("hidden");
-        const target = pointToSquare(e.clientX, e.clientY), start = dragStart; dragStart = null;
+        const target = pointToSquare(e.clientX, e.clientY), start = dragStart;
+        hideGhost();
         if (target && (target.r !== start.r || target.c !== start.c) && legalMoves.some(([lr, lc]) => lr === target.r && lc === target.c)) {
           executeMove(start.r, start.c, target.r, target.c);
         }
       };
       boardEl.addEventListener("pointerup", finishDrag);
-      boardEl.addEventListener("pointercancel", finishDrag);
+      boardEl.addEventListener("pointercancel", hideGhost);
     })();
 
     let queueRef = null, matchSub = null, queueWatch = null, onQueueChange = null;
