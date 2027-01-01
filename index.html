@@ -197,8 +197,6 @@
     .clock-bar.bottom { margin-top: 8px; margin-bottom: 0; }
     .clock-bar.active-turn { border-color: var(--accent-2); box-shadow: 0 0 0 1px rgba(34, 197, 94, 0.35); }
     .clock-player { font-weight: 700; font-size: 14px; line-height: 1.25; }
-    .cap-strip { display: inline-flex; align-items: center; gap: 3px; margin-left: 6px; vertical-align: middle; }
-    .cap-strip svg { width: 16px; height: 16px; }
     .clock-time {
       font-variant-numeric: tabular-nums;
       font-weight: 800;
@@ -242,6 +240,7 @@
       cursor: pointer;
       position: relative;
       padding: 6%;
+      transition: background 0.18s ease, box-shadow 0.18s ease;
     }
     .sq.light { background: linear-gradient(145deg, var(--light-hi), var(--light-sq)); }
     .sq.dark { background: linear-gradient(145deg, var(--dark-sq), var(--dark-lo)); }
@@ -274,11 +273,23 @@
     .coord-rank { top: 3px; left: 4px; }
     .coord-file { bottom: 2px; right: 4px; }
 
-    .piece-3d { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+    .piece-3d {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+      animation: piecePop 0.16s ease-out;
+    }
     .piece-3d svg { width: 96%; height: 96%; display: block; pointer-events: none; }
     .piece-3d.flipped svg { transform: rotate(180deg); }
 
-    /* Эффект удержания/перетаскивания как на видео */
+    @keyframes piecePop {
+      0% { transform: scale(0.84); opacity: 0.75; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+
     .drag-ghost {
       position: fixed;
       z-index: 120;
@@ -301,6 +312,19 @@
     }
     .drag-ghost svg { width: 76%; height: 76%; position: relative; z-index: 1; }
     .drag-ghost.flipped svg { transform: rotate(180deg); }
+
+    .move-flyer {
+      position: fixed;
+      z-index: 115;
+      pointer-events: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      filter: drop-shadow(0 10px 18px rgba(0, 0, 0, 0.45));
+      transition: left 0.2s cubic-bezier(0.22, 1, 0.36, 1), top 0.2s cubic-bezier(0.22, 1, 0.36, 1), transform 0.2s ease, opacity 0.2s ease;
+    }
+    .move-flyer svg { width: 92%; height: 92%; }
+    .move-flyer.flipped svg { transform: rotate(180deg); }
 
     .list-item {
       display: flex;
@@ -505,6 +529,7 @@
           <button class="chip active" data-lvl="1">Лёгкий (+5)</button>
           <button class="chip" data-lvl="2">Средний (+10)</button>
           <button class="chip" data-lvl="3">Сильный (+15)</button>
+          <button class="chip" data-lvl="4">Гроссмейстер (+50 / -30)</button>
         </div>
         <button class="btn secondary" id="btnBot">Играть с ботом</button>
       </div>
@@ -517,14 +542,14 @@
           <div class="pill" id="turnBadge">Ход белых</div>
         </div>
         <div id="oppClockBar" class="clock-bar">
-          <div class="clock-player"><span id="oppName">Соперник</span><span id="oppCaps" class="cap-strip"></span></div>
+          <div class="clock-player"><span id="oppName">Соперник</span></div>
           <div id="oppClock" class="clock-time">03:00</div>
         </div>
         <div class="board-stage">
           <div id="board" class="board-wrap"></div>
         </div>
         <div id="myClockBar" class="clock-bar bottom">
-          <div class="clock-player"><span id="myGameName">Вы</span><span id="myCaps" class="cap-strip"></span></div>
+          <div class="clock-player"><span id="myGameName">Вы</span></div>
           <div id="myClock" class="clock-time">03:00</div>
         </div>
         <div id="drawOfferBox" class="banner-draw hidden">
@@ -644,7 +669,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
   <script>
-    const BUILD_TAG = "v2_20270101_alpha_promo_drag";
+    const BUILD_TAG = "v2_20270101_opp_flip_smooth";
     const ADMIN_CODE = "1985";
 
     const DB_PATHS = {
@@ -685,6 +710,13 @@
       { name: "IM", min: 3500, max: 4750 },
       { name: "GM", min: 4750, max: 5800 }
     ];
+
+    const BOT_NAMES = {
+      1: "Бот (Лёгкий)",
+      2: "Бот (Средний)",
+      3: "Бот (Сильный)",
+      4: "Бот (Гроссмейстер)"
+    };
 
     let lastNetError = "нет", lastTapInfo = "-", roomSnapCount = 0, lastOfferLog = "-", tapSeq = 0;
 
@@ -840,8 +872,7 @@
       turn: "w", moves: 0, lastMove: null,
       status: "active", endReason: null, settled: false, settledRoomId: null,
       roomReady: false, oppName: "Бот", oppMmr: null, roomId: null, myColor: "w",
-      wTime: 180000, bTime: 180000, incMs: 0, lastClockTs: Date.now(), drawOffer: null,
-      capturedByW: [], capturedByB: []
+      wTime: 180000, bTime: 180000, incMs: 0, lastClockTs: Date.now(), drawOffer: null
     };
 
     let selected = null, legalMoves = [], onlineUnSub = null, pendingPromo = null;
@@ -873,7 +904,7 @@
       const el = document.getElementById("debugBar");
       if (!el) return;
       if (game.mode === "bot") {
-        el.textContent = `mode=bot | turn=${game.turn} | status=${game.status} | db=${dbOnline ? "ok" : "off"} | tap=${lastTapInfo}`;
+        el.textContent = `mode=bot | lvl=${game.botLvl} | turn=${game.turn} | status=${game.status} | db=${dbOnline ? "ok" : "off"} | tap=${lastTapInfo}`;
         return;
       }
       el.textContent = `mode=online | db=${dbOnline ? "ok" : "off"} | room=${game.roomId || "нет"} | me=${game.myColor} | turn=${game.turn} | offer=${game.drawOffer || "-"} | lastOffer=${lastOfferLog} | snap=${roomSnapCount} | err=${lastNetError} | tap=${lastTapInfo}`;
@@ -888,8 +919,7 @@
       return `${String(Math.floor(clamped / 60)).padStart(2, "0")}:${String(clamped % 60).padStart(2, "0")}`;
     }
 
-    /* Alpha стиль фигур со скриншота + переворот своих фигур */
-    function pieceSvg(code, isMine = false) {
+    function pieceSvg(code, isFlipped = false) {
       if (!code || code.length < 2) return "";
       const color = code[0], type = code[1], isWhite = color === "w";
       const fill = isWhite ? "#ffffff" : "#0b0d12";
@@ -902,8 +932,37 @@
         Q: `<path d="M15 48h34v5H15zm2-3 4-23 7 10 4-18 4 18 7-10 4 23z" fill="${fill}" stroke="${stroke}" stroke-width="2.6"/><circle cx="16" cy="20" r="2.8" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/><circle cx="32" cy="11" r="3" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/><circle cx="48" cy="20" r="2.8" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/>`,
         K: `<path d="M17 48h30v5H17zm3-3c-2-10 2-18 12-22 10 4 14 12 12 22zM32 8v16M25 14h14" fill="${fill}" stroke="${stroke}" stroke-width="2.8"/>`
       };
-      const cls = isMine ? "piece-3d flipped" : "piece-3d";
+      const cls = isFlipped ? "piece-3d flipped" : "piece-3d";
       return `<div class="${cls}"><svg viewBox="0 0 64 64">${shapes[type] || ""}</svg></div>`;
+    }
+
+    function animateMoveSmooth(piece, fr, fc, tr, tc) {
+      if (!piece) return;
+      const boardEl = document.getElementById("board");
+      if (!boardEl) return;
+      const rect = boardEl.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const flip = game.mode === "online" && game.myColor === "b";
+      const fvr = flip ? 7 - fr : fr, fvc = flip ? 7 - fc : fc;
+      const tvr = flip ? 7 - tr : tr, tvc = flip ? 7 - tc : tc;
+      const sqW = rect.width / 8, sqH = rect.height / 8;
+
+      const flyer = document.createElement("div");
+      const isOppPiece = piece[0] !== getMySide();
+      flyer.className = "move-flyer" + (isOppPiece ? " flipped" : "");
+      flyer.style.width = sqW + "px";
+      flyer.style.height = sqH + "px";
+      flyer.style.left = (rect.left + fvc * sqW) + "px";
+      flyer.style.top = (rect.top + fvr * sqH) + "px";
+      flyer.innerHTML = `<svg viewBox="0 0 64 64">${pieceSvg(piece, false).replace(/^<div[^>]*><svg viewBox="0 0 64 64">/, "").replace(/<\/svg><\/div>$/, "")}</svg>`;
+      document.body.appendChild(flyer);
+
+      requestAnimationFrame(() => {
+        flyer.style.left = (rect.left + tvc * sqW) + "px";
+        flyer.style.top = (rect.top + tvr * sqH) + "px";
+        flyer.style.transform = "scale(1.06)";
+      });
+      setTimeout(() => flyer.remove(), 230);
     }
 
     function inBounds(r, c) { return r >= 0 && r < 8 && c >= 0 && c < 8; }
@@ -1078,14 +1137,15 @@
       }
     }
 
-    function findBestMoveAB(board, side, castling, depth = 3, budgetMs = 700) {
+    function findBestMoveAB(board, side, castling, depth = 3, budgetMs = 700, jitter = 3) {
       const moves = generateOrderedMoves(board, side, castling);
       if (!moves.length) return null;
       const deadline = Date.now() + budgetMs;
       let bestMove = moves[0], bestScore = -Infinity;
       for (const m of moves) {
         const next = applyMoveOnBoard(board, m.fr, m.fc, m.tr, m.tc, castling);
-        const score = alphaBeta(next.board, next.castling, depth - 1, -Infinity, Infinity, false, side, deadline) + (Math.random() * 6 - 3);
+        const noise = jitter > 0 ? (Math.random() * jitter * 2 - jitter) : 0;
+        const score = alphaBeta(next.board, next.castling, depth - 1, -Infinity, Infinity, false, side, deadline) + noise;
         if (score > bestScore) { bestScore = score; bestMove = m; }
         if (Date.now() > deadline) break;
       }
@@ -1098,12 +1158,13 @@
     }
 
     function botChooseMove(board, lvl, castling) {
+      if (lvl === 4) return findBestMoveAB(board, "b", castling, 4, 1500, 0);
       const depth = lvl === 1 ? 1 : lvl === 2 ? 2 : 3;
       const budget = lvl === 1 ? 180 : lvl === 2 ? 420 : 850;
-      return findBestMoveAB(board, "b", castling, depth, budget);
+      return findBestMoveAB(board, "b", castling, depth, budget, 3);
     }
 
-    function computeAdminBestMove() { return findBestMoveAB(game.board, getMySide(), game.castling, 3, 750); }
+    function computeAdminBestMove() { return findBestMoveAB(game.board, getMySide(), game.castling, 3, 750, 2); }
 
     function scheduleAdminAutoPlay() {
       clearTimeout(adminAutoPlayTimer);
@@ -1150,17 +1211,22 @@
       document.getElementById("oppName").textContent = game.oppName;
       document.getElementById("myClockBar").classList.toggle("active-turn", game.turn === mySide && game.status === "active");
       document.getElementById("oppClockBar").classList.toggle("active-turn", game.turn !== mySide && game.status === "active");
-      const myCaps = mySide === "w" ? (game.capturedByW || []) : (game.capturedByB || []);
-      const oppCaps = mySide === "w" ? (game.capturedByB || []) : (game.capturedByW || []);
-      document.getElementById("myCaps").innerHTML = myCaps.slice(-6).map((p) => pieceSvg(p, false)).join("");
-      document.getElementById("oppCaps").innerHTML = oppCaps.slice(-6).map((p) => pieceSvg(p, false)).join("");
+    }
+
+    function getMatchDelta(outcome) {
+      if (outcome === "draw") return 0;
+      if (game.mode === "online") return outcome === "win" ? 50 : -15;
+      if (game.botLvl === 4) return outcome === "win" ? 50 : -30;
+      if (game.botLvl === 3) return outcome === "win" ? 15 : -15;
+      if (game.botLvl === 2) return outcome === "win" ? 10 : -15;
+      return outcome === "win" ? 5 : -15;
     }
 
     function settleMatch(outcome, reason = null) {
       if (game.settled) return;
       game.settled = true; game.status = outcome; game.endReason = reason; game.drawOffer = null;
       clearTimeout(adminAutoPlayTimer); clearTimeout(botMoveTimer);
-      const delta = outcome === "win" ? (game.mode === "bot" ? 5 : 50) : outcome === "loss" ? -15 : 0;
+      const delta = getMatchDelta(outcome);
       me.mmr = Math.max(0, me.mmr + delta);
       if (outcome === "win") me.wins += 1;
       if (outcome === "loss") me.losses += 1;
@@ -1180,7 +1246,7 @@
       ];
       grid.innerHTML = opts.map((o) => `
         <button class="promo-btn" data-promo="${o.code}">
-          ${pieceSvg(moverColor + o.code, moverColor === getMySide())}
+          ${pieceSvg(moverColor + o.code, moverColor !== getMySide())}
           <span>${o.label}</span>
         </button>
       `).join("");
@@ -1211,6 +1277,7 @@
       game.board = normalizeBoard(game.board);
       const mover = game.board[fr]?.[fc]; if (!mover) return;
       const moverColor = mover[0];
+      animateMoveSmooth(mover, fr, fc, tr, tc);
 
       const now = Date.now(), elapsed = Math.max(0, now - (game.lastClockTs || now));
       if (moverColor === "w") game.wTime = Math.max(0, game.wTime - elapsed + game.incMs);
@@ -1218,10 +1285,6 @@
       game.lastClockTs = now;
 
       const res = applyMoveOnBoard(game.board, fr, fc, tr, tc, game.castling, promoPiece);
-      if (res.captured) {
-        if (moverColor === "w") game.capturedByW = [...(game.capturedByW || []), res.captured];
-        else game.capturedByB = [...(game.capturedByB || []), res.captured];
-      }
       game.board = res.board; game.castling = res.castling; game.lastMove = { fr, fc, tr, tc };
       game.moves += 1; game.turn = moverColor === "w" ? "b" : "w"; game.drawOffer = null;
       selected = null; legalMoves = []; coachHint = null; lastNetError = "нет";
@@ -1234,7 +1297,6 @@
       if (game.mode === "online" && game.roomId) {
         db.ref(`${DB_PATHS.rooms}/${game.roomId}`).update({
           board: boardToDb(game.board), castling: game.castling, turn: game.turn, moves: game.moves, lastMove: game.lastMove,
-          capturedByW: game.capturedByW || [], capturedByB: game.capturedByB || [],
           wTime: game.wTime, bTime: game.bTime, lastClockTs: now, drawOffer: null,
           status: ended ? "finished" : "active", winner, draw: isDraw ? true : null,
           endReason: ended ? (isDraw ? "stalemate" : "mate") : null, updatedAt: now
@@ -1252,9 +1314,15 @@
         botMoveTimer = setTimeout(() => {
           const bm = botChooseMove(game.board, game.botLvl, game.castling);
           if (!bm) { settleMatch("win", "mate"); renderBoard(); return; }
+          const bMover = game.board[bm.fr]?.[bm.fc];
+          animateMoveSmooth(bMover, bm.fr, bm.fc, bm.tr, bm.tc);
           const bRes = applyMoveOnBoard(game.board, bm.fr, bm.fc, bm.tr, bm.tc, game.castling, "Q");
-          if (bRes.captured) game.capturedByB = [...(game.capturedByB || []), bRes.captured];
           game.board = bRes.board; game.castling = bRes.castling; game.lastMove = bm; game.moves += 1; game.turn = "w";
+          const wCheck = isKingInCheck(game.board, "w"), wCanMove = hasAnySafeMove(game.board, "w", game.castling);
+          if (!wCanMove) {
+            settleMatch(wCheck ? "loss" : "draw", wCheck ? "mate" : "stalemate");
+            renderBoard(); return;
+          }
           persistLocalSave(); renderBoard(); scheduleAdminAutoPlay();
         }, 220);
       } else { persistLocalSave(); renderBoard(); }
@@ -1285,7 +1353,7 @@
         }
         if (legalMoves.some(([lr, lc]) => lr === r && lc === c)) sq.classList.add("legal");
         const piece = game.board[r]?.[c];
-        let inner = piece ? pieceSvg(piece, piece[0] === mySide) : "";
+        let inner = piece ? pieceSvg(piece, piece[0] !== mySide) : "";
         if (vc === 0) inner += `<span class="coord-rank">${8 - r}</span>`;
         if (vr === 7) inner += `<span class="coord-file">${files[c]}</span>`;
         sq.innerHTML = inner;
@@ -1295,7 +1363,9 @@
 
       document.getElementById("turnBadge").textContent = game.turn === "w" ? "Ход белых" : "Ход чёрных";
       document.getElementById("moveCount").textContent = "Ходов: " + game.moves;
-      document.getElementById("gameModeLabel").textContent = game.mode === "bot" ? `Бот · Ур.${game.botLvl}` : `Онлайн · Вы: ${game.myColor === "w" ? "белые" : "чёрные"}`;
+      document.getElementById("gameModeLabel").textContent = game.mode === "bot"
+        ? (BOT_NAMES[game.botLvl] || `Бот · Ур.${game.botLvl}`)
+        : `Онлайн · Вы: ${game.myColor === "w" ? "белые" : "чёрные"}`;
       updateClocksUI();
 
       const modal = document.getElementById("drawModal");
@@ -1370,7 +1440,7 @@
           dragStart = { r: sq.r, c: sq.c, piece, x: e.clientX, y: e.clientY };
           dragging = true;
           ghost.innerHTML = pieceSvg(piece, false);
-          ghost.classList.toggle("flipped", true);
+          ghost.classList.remove("flipped");
           ghost.style.left = e.clientX + "px";
           ghost.style.top = e.clientY + "px";
           ghost.classList.remove("hidden");
@@ -1438,7 +1508,6 @@
             id: roomId, tc, white: whitePlayer.cid, black: blackPlayer.cid,
             whiteNick: whitePlayer.nick, blackNick: blackPlayer.nick, whiteMmr: whitePlayer.mmr ?? 0, blackMmr: blackPlayer.mmr ?? 0,
             board: boardToDb(initBoard()), castling: defaultCastling(), turn: "w", moves: 0, lastMove: null,
-            capturedByW: [], capturedByB: [],
             wTime: baseMs, bTime: baseMs, incMs, lastClockTs: Date.now(), drawOffer: null, status: "active", createdAt: Date.now()
           });
           await Promise.all([
@@ -1463,19 +1532,23 @@
       game = {
         id: roomId, mode: "online", botLvl: 1, tc, board: initBoard(), castling: defaultCastling(),
         turn: "w", moves: 0, lastMove: null, status: "active", endReason: null, settled: false, settledRoomId: null,
-        roomReady: false, oppName: "Соперник", oppMmr: null, roomId, myColor: color, wTime: baseMs, bTime: baseMs, incMs, lastClockTs: Date.now(), drawOffer: null,
-        capturedByW: [], capturedByB: []
+        roomReady: false, oppName: "Соперник", oppMmr: null, roomId, myColor: color, wTime: baseMs, bTime: baseMs, incMs, lastClockTs: Date.now(), drawOffer: null
       };
       persistLocalSave(); switchTab("game"); startClockLoop(); renderBoard();
       const ref = db.ref(`${DB_PATHS.rooms}/${roomId}`);
       const cb = (snap) => {
         roomSnapCount += 1; const r = snap.val(); game.roomReady = true;
         if (!r) { lastNetError = "room_missing"; renderBoard(); return; }
+        const prevBoard = game.board;
         game.myColor = r.white === cid ? "w" : (r.black === cid ? "b" : (color || "w"));
         game.board = normalizeBoard(r.board); game.castling = normalizeCastling(r.castling);
         game.turn = r.turn === "b" ? "b" : "w"; game.moves = Number(r.moves) || 0; game.lastMove = r.lastMove || null;
-        game.capturedByW = Array.isArray(r.capturedByW) ? r.capturedByW : [];
-        game.capturedByB = Array.isArray(r.capturedByB) ? r.capturedByB : [];
+        if (r.lastMove && prevBoard) {
+          const movedPiece = game.board[r.lastMove.tr]?.[r.lastMove.tc];
+          if (movedPiece && movedPiece[0] !== game.myColor) {
+            animateMoveSmooth(movedPiece, r.lastMove.fr, r.lastMove.fc, r.lastMove.tr, r.lastMove.tc);
+          }
+        }
         game.drawOffer = r.drawOffer || null; lastOfferLog = game.drawOffer || "-";
         if (typeof r.wTime === "number") game.wTime = r.wTime;
         if (typeof r.bTime === "number") game.bTime = r.bTime;
@@ -1503,8 +1576,7 @@
       game = savedGame ? Object.assign({}, savedGame, { board: normalizeBoard(savedGame.board), castling: normalizeCastling(savedGame.castling), lastClockTs: Date.now(), settled: false }) : {
         id: "bot_" + Date.now(), mode: "bot", botLvl: lvl, tc, board: initBoard(), castling: defaultCastling(),
         turn: "w", moves: 0, lastMove: null, status: "active", endReason: null, settled: false, settledRoomId: null,
-        roomReady: true, oppName: `Бот (ур. ${lvl})`, oppMmr: null, roomId: null, myColor: "w", wTime: baseMs, bTime: baseMs, incMs, lastClockTs: Date.now(), drawOffer: null,
-        capturedByW: [], capturedByB: []
+        roomReady: true, oppName: BOT_NAMES[lvl] || `Бот (ур. ${lvl})`, oppMmr: null, roomId: null, myColor: "w", wTime: baseMs, bTime: baseMs, incMs, lastClockTs: Date.now(), drawOffer: null
       };
       selected = null; legalMoves = []; persistLocalSave(); switchTab("game"); startClockLoop(); renderBoard(); scheduleAdminAutoPlay();
     }
@@ -1552,7 +1624,7 @@
 
     function updateResumeCard() {
       const card = document.getElementById("resumeCard"), rawBot = localStorage.getItem(STORAGE_KEYS.save);
-      if (rawBot) { try { const s = JSON.parse(rawBot); if (s?.status === "active") { document.getElementById("resumeMeta").textContent = `Бот ур.${s.botLvl} · ходов: ${s.moves}`; card.classList.remove("hidden"); return; } } catch (_) {} }
+      if (rawBot) { try { const s = JSON.parse(rawBot); if (s?.status === "active") { document.getElementById("resumeMeta").textContent = `${BOT_NAMES[s.botLvl] || `Бот ур.${s.botLvl}`} · ходов: ${s.moves}`; card.classList.remove("hidden"); return; } } catch (_) {} }
       card.classList.add("hidden");
     }
 
