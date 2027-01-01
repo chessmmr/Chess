@@ -673,7 +673,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
   <script>
-    const BUILD_TAG = "v2_20270101_ghost_fix";
+    const BUILD_TAG = "v2_20270101_full_pieces_fix";
     const ADMIN_CODE = "1985";
 
     const DB_PATHS = {
@@ -924,17 +924,45 @@
     function pieceSvg(code, isFlipped = false) {
       if (!code || code.length < 2) return "";
       const color = code[0], type = code[1], isWhite = color === "w";
-      const fill = isWhite ? "#ffffff" : "#0b0d12";
-      const stroke = isWhite ? "#111827" : "#d8e0ec";
-      const inv = isWhite ? "#111827" : "#ffffff";
+      const fill = isWhite ? "#ffffff" : "#0b0e14";
+      const stroke = isWhite ? "#0f172a" : "#e2e8f0";
+      const cut = isWhite ? "#0f172a" : "#0b0e14";
+
       const shapes = {
-        P: `<circle cx="32" cy="21" r="9.5" fill="${fill}" stroke="${stroke}" stroke-width="2.8"/><path d="M16 53c2.5-12 8.5-19 16-19s13.5 7 16 19z" fill="${fill}" stroke="${stroke}" stroke-width="2.8"/>`,
-        R: `<path d="M13 13h38v9H13zm5 9h28l2 23H16l2-23zm-4 23h36v8H14z" fill="${fill}" stroke="${stroke}" stroke-width="2.6"/><path d="M21 13v6M32 13v6M43 13v6" stroke="${inv}" stroke-width="2.5"/>`,
-        N: `<path d="M19 54h28v-5H24c2-11 8-17 15-21 5-3 6-9 2-14l-6-6-7 6-7 8c-4 6-5 14-2 23h-3z" fill="${fill}" stroke="${stroke}" stroke-width="2.6"/><circle cx="29" cy="22" r="2.4" fill="${inv}"/>`,
-        B: `<path d="M16 53h32v4H16zm4-4c0-11 5-19 12-26 7 7 12 15 12 26z" fill="${fill}" stroke="${stroke}" stroke-width="2.6"/><circle cx="32" cy="14" r="5.5" fill="${fill}" stroke="${stroke}" stroke-width="2.4"/><path d="M32 29v13M25 36h14" stroke="${inv}" stroke-width="2.8"/>`,
-        Q: `<path d="M14 49h36v5H14zm2-3 4-25 8 11 4-19 4 19 8-11 4 25z" fill="${fill}" stroke="${stroke}" stroke-width="2.6"/><circle cx="15" cy="19" r="3" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/><circle cx="32" cy="10" r="3.4" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/><circle cx="49" cy="19" r="3" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/>`,
-        K: `<path d="M16 49h32v5H16zm3-3c-2-11 2-19 13-23 11 4 15 12 13 23zM32 7v17M24 14h16" fill="${fill}" stroke="${stroke}" stroke-width="2.8"/>`
+        P: `
+          <path d="M17 53 L23 33 L41 33 L47 53 Z" fill="${fill}" stroke="${stroke}" stroke-width="3" stroke-linejoin="round"/>
+          <circle cx="32" cy="21" r="9.5" fill="${fill}" stroke="${stroke}" stroke-width="3"/>
+        `,
+        R: `
+          <path d="M15 53 L15 47 L19 47 L21 24 L16 24 L16 13 L23 13 L23 18 L28 18 L28 13 L36 13 L36 18 L41 18 L41 13 L48 13 L48 24 L43 24 L45 47 L49 47 L49 53 Z"
+                fill="${fill}" stroke="${stroke}" stroke-width="2.8" stroke-linejoin="round"/>
+        `,
+        N: `
+          <path d="M18 53 L20 46 L27 42 L26 31 L18 33 L16 27 L27 16 L31 10 L35 16 L43 21 L47 32 L44 46 L47 53 Z"
+                fill="${fill}" stroke="${stroke}" stroke-width="2.8" stroke-linejoin="round"/>
+          <circle cx="27" cy="24" r="2.6" fill="${cut}"/>
+        `,
+        B: `
+          <circle cx="32" cy="12" r="4.5" fill="${fill}" stroke="${stroke}" stroke-width="2.6"/>
+          <path d="M17 53 L21 45 C22 33 26 24 32 18 C38 24 42 33 43 45 L47 53 Z"
+                fill="${fill}" stroke="${stroke}" stroke-width="2.8" stroke-linejoin="round"/>
+          <path d="M27 35 L37 35 M32 30 L32 40" stroke="${isWhite ? "#0f172a" : "#ffffff"}" stroke-width="2.6" stroke-linecap="round"/>
+        `,
+        Q: `
+          <path d="M16 53 L19 46 L13 21 L23 31 L32 16 L41 31 L51 21 L45 46 L48 53 Z"
+                fill="${fill}" stroke="${stroke}" stroke-width="2.8" stroke-linejoin="round"/>
+          <circle cx="13" cy="19" r="3" fill="${fill}" stroke="${stroke}" stroke-width="2.2"/>
+          <circle cx="32" cy="13" r="3.4" fill="${fill}" stroke="${stroke}" stroke-width="2.2"/>
+          <circle cx="51" cy="19" r="3" fill="${fill}" stroke="${stroke}" stroke-width="2.2"/>
+        `,
+        K: `
+          <path d="M30 8 H34 V13 H39 V17 H34 V22 H30 V17 H25 V13 H30 Z"
+                fill="${fill}" stroke="${stroke}" stroke-width="2.2" stroke-linejoin="round"/>
+          <path d="M16 53 L19 46 C18 34 22 26 32 24 C42 26 46 34 45 46 L48 53 Z"
+                fill="${fill}" stroke="${stroke}" stroke-width="2.8" stroke-linejoin="round"/>
+        `
       };
+
       return `<div class="${isFlipped ? "piece-3d flipped" : "piece-3d"}"><svg viewBox="0 0 64 64">${shapes[type] || ""}</svg></div>`;
     }
 
