@@ -573,7 +573,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
   <script>
-    const BUILD_TAG = "v2_20270101_admin_pass_movefix";
+    const BUILD_TAG = "v2_20270101_full_boardtodb";
     const ADMIN_CODE = "1985";
 
     const DB_PATHS = {
@@ -735,15 +735,36 @@
     }
 
     function defaultCastling() { return { wK: true, wQ: true, bK: true, bQ: true }; }
+
     function normalizeBoard(raw) {
-      if (!raw) return initBoard();
-      const rows = Array.isArray(raw) ? raw : Object.values(raw);
-      if (rows.length !== 8) return initBoard();
-      return rows.map((row) => {
-        const cells = Array.isArray(row) ? row : (row && typeof row === "object" ? Object.values(row) : []);
-        return Array.from({ length: 8 }, (_, c) => (typeof cells[c] === "string" && cells[c].length === 2 ? cells[c] : null));
+      const fresh = initBoard();
+      if (!raw || typeof raw !== "object") return fresh;
+      const getRow = (r) => (Array.isArray(raw) ? raw[r] : (raw[String(r)] ?? raw[r]));
+      return Array.from({ length: 8 }, (_, r) => {
+        const rowRaw = getRow(r);
+        return Array.from({ length: 8 }, (__, c) => {
+          let cell = null;
+          if (Array.isArray(rowRaw)) cell = rowRaw[c];
+          else if (rowRaw && typeof rowRaw === "object") cell = rowRaw[String(c)] ?? rowRaw[c];
+          return (typeof cell === "string" && cell.length === 2) ? cell : null;
+        });
       });
     }
+
+    function boardToDb(board) {
+      const safe = normalizeBoard(board);
+      const out = {};
+      for (let r = 0; r < 8; r++) {
+        const rowObj = {};
+        for (let c = 0; c < 8; c++) {
+          const v = safe[r][c];
+          if (typeof v === "string" && v.length === 2) rowObj[c] = v;
+        }
+        out[r] = rowObj;
+      }
+      return out;
+    }
+
     function normalizeCastling(raw) { return Object.assign(defaultCastling(), raw && typeof raw === "object" ? raw : {}); }
 
     let game = {
@@ -758,6 +779,16 @@
     let selected = null, legalMoves = [], onlineUnSub = null;
     let coachAuto = false, adminAutoPlay = false, adminAutoPlayTimer = null, botMoveTimer = null, coachHint = null, clockInterval = null;
     let drawBusy = false, prevDrawOffer = null, pairingBusy = false;
+
+    function getMySide() {
+      return game.mode === "bot" ? "w" : (game.myColor || "w");
+    }
+
+    function canAdminActNow() {
+      if (!adminUnlocked || game.status !== "active") return false;
+      if (game.mode === "online" && !game.roomReady) return false;
+      return game.turn === getMySide();
+    }
 
     function updateDebugBar() {
       const el = document.getElementById("debugBar");
@@ -850,17 +881,17 @@
 
     function applyMoveOnBoard(board, fr, fc, tr, tc, castling = null) {
       const safe = normalizeBoard(board);
-      const next = safe.map((row) => row.slice());
+      const next = Array.from({ length: 8 }, (_, r) => Array.from({ length: 8 }, (__, c) => safe[r][c] ?? null));
       const nextCastling = castling ? Object.assign({}, castling) : null;
       if (!inBounds(fr, fc) || !inBounds(tr, tc)) return { board: next, castling: nextCastling };
-      const p = next[fr]?.[fc];
+      const p = next[fr][fc];
       if (!p) return { board: next, castling: nextCastling };
-      const captured = next[tr]?.[tc];
+      const captured = next[tr][tc];
       next[tr][tc] = p;
       next[fr][fc] = null;
       if (p[1] === "K" && Math.abs(tc - fc) === 2) {
-        if (tc === 6 && inBounds(fr, 7)) { next[fr][5] = next[fr][7]; next[fr][7] = null; }
-        else if (tc === 2 && inBounds(fr, 0)) { next[fr][3] = next[fr][0]; next[fr][0] = null; }
+        if (tc === 6) { next[fr][5] = next[fr][7]; next[fr][7] = null; }
+        else if (tc === 2) { next[fr][3] = next[fr][0]; next[fr][0] = null; }
       }
       if (p === "wP" && tr === 0) next[tr][tc] = "wQ";
       if (p === "bP" && tr === 7) next[tr][tc] = "bQ";
@@ -912,16 +943,29 @@
     }
 
     function computeAdminBestMove() {
-      const side = game.mode === "bot" ? "w" : game.myColor, val = { P: 1, N: 3, B: 3, R: 5, Q: 9, K: 100 };
+      const side = getMySide(), val = { P: 1, N: 3, B: 3, R: 5, Q: 9, K: 100 };
       let best = null;
       for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
-        const p = game.board[r][c]; if (!p || p[0] !== side) continue;
+        const p = game.board[r]?.[c]; if (!p || p[0] !== side) continue;
         for (const [tr, tc] of getSafeLegalMoves(game.board, r, c, game.castling)) {
-          const t = game.board[tr][tc], score = (t ? (val[t[1]] || 0) * 10 : 0) + (3.5 - Math.abs(tr - 3.5));
+          const t = game.board[tr]?.[tc], score = (t ? (val[t[1]] || 0) * 10 : 0) + (3.5 - Math.abs(tr - 3.5));
           if (!best || score > best.score) best = { fr: r, fc: c, tr, tc, score, reason: t ? `Взятие ${t[1]}` : "Сильный ход" };
         }
       }
       return best;
+    }
+
+    function scheduleAdminAutoPlay() {
+      clearTimeout(adminAutoPlayTimer);
+      if (!canAdminActNow() || !adminAutoPlay) return;
+      adminAutoPlayTimer = setTimeout(() => {
+        if (!canAdminActNow() || !adminAutoPlay) return;
+        const m = computeAdminBestMove();
+        if (!m) return;
+        coachHint = m;
+        lastTapInfo = `auto:${m.fr},${m.fc}->${m.tr},${m.tc}`;
+        executeMove(m.fr, m.fc, m.tr, m.tc);
+      }, 350);
     }
 
     function persistLocalSave() {
@@ -942,14 +986,14 @@
         else game.bTime = Math.max(0, game.bTime - elapsed);
         updateClocksUI();
         if (game.wTime <= 0 || game.bTime <= 0) {
-          const loser = game.wTime <= 0 ? "w" : "b", mySide = game.mode === "bot" ? "w" : game.myColor;
+          const loser = game.wTime <= 0 ? "w" : "b", mySide = getMySide();
           settleMatch(loser === mySide ? "loss" : "win", "timeout"); renderBoard();
         }
       }, 250);
     }
 
     function updateClocksUI() {
-      const mySide = game.mode === "bot" ? "w" : game.myColor;
+      const mySide = getMySide();
       document.getElementById("myClock").textContent = formatClock(mySide === "w" ? game.wTime : game.bTime);
       document.getElementById("oppClock").textContent = formatClock(mySide === "w" ? game.bTime : game.wTime);
       document.getElementById("myGameName").textContent = `${me.nick} (${me.mmr})`;
@@ -971,6 +1015,7 @@
 
     function executeMove(fr, fc, tr, tc) {
       if (!inBounds(fr, fc) || !inBounds(tr, tc) || game.status !== "active") return;
+      game.board = normalizeBoard(game.board);
       const mover = game.board[fr]?.[fc]; if (!mover) return;
       const moverColor = mover[0];
       if (game.mode === "online" && (moverColor !== game.myColor || game.turn !== game.myColor)) { toast("Сейчас не ваш ход"); return; }
@@ -992,7 +1037,7 @@
 
       if (game.mode === "online" && game.roomId) {
         db.ref(`${DB_PATHS.rooms}/${game.roomId}`).update({
-          board: game.board, castling: game.castling, turn: game.turn, moves: game.moves, lastMove: game.lastMove,
+          board: boardToDb(game.board), castling: game.castling, turn: game.turn, moves: game.moves, lastMove: game.lastMove,
           wTime: game.wTime, bTime: game.bTime, lastClockTs: now, drawOffer: null,
           status: ended ? "finished" : "active", winner, draw: isDraw ? true : null,
           endReason: ended ? (isDraw ? "stalemate" : "mate") : null, updatedAt: now
@@ -1000,7 +1045,7 @@
       }
 
       if (ended) {
-        const mySide = game.mode === "bot" ? "w" : game.myColor;
+        const mySide = getMySide();
         settleMatch(isDraw ? "draw" : (winner === mySide ? "win" : "loss"), isDraw ? "stalemate" : "mate");
         renderBoard(); return;
       }
@@ -1012,7 +1057,7 @@
           if (!bm) { settleMatch("win", "mate"); renderBoard(); return; }
           const bRes = applyMoveOnBoard(game.board, bm.fr, bm.fc, bm.tr, bm.tc, game.castling);
           game.board = bRes.board; game.castling = bRes.castling; game.lastMove = bm; game.moves += 1; game.turn = "w";
-          persistLocalSave(); renderBoard();
+          persistLocalSave(); renderBoard(); scheduleAdminAutoPlay();
         }, 250);
       } else { persistLocalSave(); renderBoard(); }
     }
@@ -1071,7 +1116,7 @@
 
     function onSquareClick(r, c) {
       game.board = normalizeBoard(game.board); game.castling = normalizeCastling(game.castling);
-      const piece = game.board[r]?.[c] || null, mySide = game.mode === "bot" ? "w" : game.myColor;
+      const piece = game.board[r]?.[c] || null, mySide = getMySide();
       if (game.status !== "active") { toast("Партия завершена"); return; }
       if (game.turn !== mySide) { toast("Сейчас не ваш ход"); return; }
       if (selected && legalMoves.some(([lr, lc]) => lr === r && lc === c)) {
@@ -1133,7 +1178,7 @@
           await db.ref(`${DB_PATHS.rooms}/${roomId}`).set({
             id: roomId, tc, white: whitePlayer.cid, black: blackPlayer.cid,
             whiteNick: whitePlayer.nick, blackNick: blackPlayer.nick, whiteMmr: whitePlayer.mmr ?? 0, blackMmr: blackPlayer.mmr ?? 0,
-            board: initBoard(), castling: defaultCastling(), turn: "w", moves: 0, lastMove: null,
+            board: boardToDb(initBoard()), castling: defaultCastling(), turn: "w", moves: 0, lastMove: null,
             wTime: baseMs, bTime: baseMs, incMs, lastClockTs: Date.now(), drawOffer: null, status: "active", createdAt: Date.now()
           });
           await Promise.all([
@@ -1177,7 +1222,7 @@
           if (r.draw) settleMatch("draw", "draw");
           else if (r.winner) settleMatch(r.winner === game.myColor ? "win" : "loss", r.endReason || "mate");
         }
-        persistLocalSave(); renderBoard();
+        persistLocalSave(); renderBoard(); scheduleAdminAutoPlay();
       };
       ref.on("value", cb, (err) => { lastNetError = err?.code || "listener_err"; updateDebugBar(); });
       ref.get().then((s) => { if (s.exists() && roomSnapCount === 0) cb(s); }).catch(() => {});
@@ -1195,7 +1240,7 @@
         turn: "w", moves: 0, lastMove: null, status: "active", endReason: null, settled: false, settledRoomId: null,
         roomReady: true, oppName: `Бот (ур. ${lvl})`, oppMmr: null, roomId: null, myColor: "w", wTime: baseMs, bTime: baseMs, incMs, lastClockTs: Date.now(), drawOffer: null
       };
-      selected = null; legalMoves = []; persistLocalSave(); switchTab("game"); startClockLoop(); renderBoard();
+      selected = null; legalMoves = []; persistLocalSave(); switchTab("game"); startClockLoop(); renderBoard(); scheduleAdminAutoPlay();
     }
 
     const drawer = document.getElementById("drawerMenu"), backdrop = document.getElementById("drawerBackdrop");
@@ -1317,7 +1362,7 @@
       localStorage.setItem(STORAGE_KEYS.authed, "1"); localStorage.setItem(STORAGE_KEYS.accKey, key);
       bindPresence(); saveMe(); showAuthGateIfNeeded(); switchTab("play");
     };
-    document.getElementById("btnLogout").onclick = () => { localStorage.removeItem(STORAGE_KEYS.authed); localStorage.removeItem(STORAGE_KEYS.accKey); adminUnlocked = false; localStorage.removeItem(STORAGE_KEYS.admin); showAuthGateIfNeeded(); renderLobby(); };
+    document.getElementById("btnLogout").onclick = () => { localStorage.removeItem(STORAGE_KEYS.authed); localStorage.removeItem(STORAGE_KEYS.accKey); adminUnlocked = false; adminAutoPlay = false; clearTimeout(adminAutoPlayTimer); localStorage.removeItem(STORAGE_KEYS.admin); showAuthGateIfNeeded(); renderLobby(); };
     document.getElementById("btnRanked").onclick = startRankedQueue;
     document.getElementById("btnCancelQueue").onclick = cancelQueue;
     document.getElementById("btnBot").onclick = () => startBotGame(null);
@@ -1337,13 +1382,39 @@
     document.getElementById("btnAcceptDraw").onclick = acceptDraw; document.getElementById("btnModalAcceptDraw").onclick = acceptDraw;
     document.getElementById("btnDeclineDraw").onclick = declineDraw; document.getElementById("btnModalDeclineDraw").onclick = declineDraw;
     document.getElementById("btnSkipPost").onclick = () => switchTab("play");
-    document.getElementById("btnCoachHint").onclick = () => { coachHint = computeAdminBestMove(); document.getElementById("coachHintText").textContent = coachHint ? `${coachHint.reason} (${coachHint.fr},${coachHint.fc}→${coachHint.tr},${coachHint.tc})` : "Нет ходов"; renderBoard(); };
-    document.getElementById("btnCoachPlay").onclick = () => { const m = coachHint || computeAdminBestMove(); if (m) executeMove(m.fr, m.fc, m.tr, m.tc); };
-    document.getElementById("btnCoachAuto").onclick = (e) => { coachAuto = !coachAuto; e.target.textContent = `Авто-подсказка: ${coachAuto ? "ВКЛ" : "ВЫКЛ"}`; if (coachAuto) document.getElementById("btnCoachHint").click(); };
-    document.getElementById("btnAdminAutoPlay").onclick = (e) => { adminAutoPlay = !adminAutoPlay; e.target.textContent = `ИИ за меня: ${adminAutoPlay ? "ВКЛ" : "ВЫКЛ"}`; };
+    document.getElementById("btnCoachHint").onclick = () => {
+      if (!adminUnlocked) return;
+      coachHint = computeAdminBestMove();
+      const el = document.getElementById("coachHintText");
+      el.textContent = coachHint ? `${coachHint.reason} (${coachHint.fr},${coachHint.fc} → ${coachHint.tr},${coachHint.tc})` : "Нет доступных ходов";
+      renderBoard();
+    };
+    document.getElementById("btnCoachPlay").onclick = () => {
+      if (!canAdminActNow()) { toast("Сейчас не ваш ход или комната ещё грузится"); return; }
+      const m = coachHint || computeAdminBestMove();
+      if (!m) { toast("Не удалось подобрать ход"); return; }
+      coachHint = null;
+      lastTapInfo = `admin:${m.fr},${m.fc}->${m.tr},${m.tc}`;
+      executeMove(m.fr, m.fc, m.tr, m.tc);
+    };
+    document.getElementById("btnCoachAuto").onclick = (e) => {
+      if (!adminUnlocked) return;
+      coachAuto = !coachAuto;
+      e.target.textContent = `Авто-подсказка: ${coachAuto ? "ВКЛ" : "ВЫКЛ"}`;
+      if (coachAuto) document.getElementById("btnCoachHint").click();
+    };
+    document.getElementById("btnAdminAutoPlay").onclick = (e) => {
+      if (!adminUnlocked) return;
+      adminAutoPlay = !adminAutoPlay;
+      e.target.textContent = `ИИ за меня: ${adminAutoPlay ? "ВКЛ" : "ВЫКЛ"}`;
+      e.target.classList.toggle("green", adminAutoPlay);
+      e.target.classList.toggle("danger", !adminAutoPlay);
+      if (adminAutoPlay) { toast("ИИ за меня включён"); scheduleAdminAutoPlay(); }
+      else { clearTimeout(adminAutoPlayTimer); toast("ИИ за меня выключен"); }
+    };
     document.getElementById("btnSaveProfile").onclick = () => { const n = document.getElementById("inpNick").value.trim(); if (n) me.nick = n; theme = document.getElementById("selTheme").value; document.documentElement.dataset.theme = theme; localStorage.setItem(STORAGE_KEYS.theme, theme); saveMe(); toast("Сохранено"); };
     document.getElementById("btnUnlockAdmin").onclick = () => { if (document.getElementById("inpAdminCode").value.trim() === ADMIN_CODE) { adminUnlocked = true; localStorage.setItem(STORAGE_KEYS.admin, "1"); renderLobby(); switchTab("admin"); toast("Админка открыта"); } else toast("Неверный код"); };
-    document.getElementById("btnLockAdmin").onclick = () => { adminUnlocked = false; localStorage.removeItem(STORAGE_KEYS.admin); renderLobby(); switchTab("profile"); };
+    document.getElementById("btnLockAdmin").onclick = () => { adminUnlocked = false; adminAutoPlay = false; clearTimeout(adminAutoPlayTimer); localStorage.removeItem(STORAGE_KEYS.admin); renderLobby(); switchTab("profile"); };
     document.getElementById("btnCleanFinished").onclick = () => { const list = Object.entries(roomsCache || {}).filter(([, r]) => r?.status !== "active"); Promise.all(list.map(([id]) => db.ref(`${DB_PATHS.rooms}/${id}`).remove())).then(() => toast(`Удалено: ${list.length}`)); };
     document.getElementById("btnCleanQueue").onclick = () => { db.ref(DB_PATHS.queue).remove().then(() => toast("Очередь очищена")); };
 
