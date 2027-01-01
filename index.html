@@ -568,7 +568,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
   <script>
-    const BUILD_TAG = "v2_20270101_tapfix";
+    const BUILD_TAG = "v2_20270101_safecheck";
     const ADMIN_CODE = "1985";
 
     const DB_PATHS = {
@@ -828,30 +828,58 @@
     let drawBusy = false, prevDrawOffer = null, pairingBusy = false, tapSeq = 0;
 
     function inBounds(r, c) { return r >= 0 && r < 8 && c >= 0 && c < 8; }
-    function findKing(board, color) { for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) if (board[r][c] === color + "K") return [r, c]; return null; }
+    function findKing(board, color) {
+      if (!Array.isArray(board)) return null;
+      for (let r = 0; r < 8; r++) {
+        const row = board[r];
+        if (!Array.isArray(row)) continue;
+        for (let c = 0; c < 8; c++) if (row[c] === color + "K") return [r, c];
+      }
+      return null;
+    }
     function isSquareAttacked(board, tr, tc, byColor) {
-      for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
-        const p = board[r][c]; if (!p || p[0] !== byColor) continue;
-        const type = p[1];
-        if (type === "P") { const dir = byColor === "w" ? -1 : 1; if (r + dir === tr && (c - 1 === tc || c + 1 === tc)) return true; }
-        else if (type === "N") { for (const [dr, dc] of [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]]) if (r + dr === tr && c + dc === tc) return true; }
-        else if (type === "K") { if (Math.abs(r - tr) <= 1 && Math.abs(c - tc) <= 1) return true; }
-        else {
-          const dirs = type === "B" ? [[-1,-1],[-1,1],[1,-1],[1,1]] : type === "R" ? [[-1,0],[1,0],[0,-1],[0,1]] : [[-1,-1],[-1,1],[1,-1],[1,1],[-1,0],[1,0],[0,-1],[0,1]];
-          for (const [dr, dc] of dirs) { let nr = r + dr, nc = c + dc; while (inBounds(nr, nc)) { if (nr === tr && nc === tc) return true; if (board[nr][nc]) break; nr += dr; nc += dc; } }
+      if (!Array.isArray(board) || !inBounds(tr, tc)) return false;
+      for (let r = 0; r < 8; r++) {
+        const row = board[r];
+        if (!Array.isArray(row)) continue;
+        for (let c = 0; c < 8; c++) {
+          const p = row[c];
+          if (typeof p !== "string" || p.length < 2 || p[0] !== byColor) continue;
+          const type = p[1];
+          if (type === "P") {
+            const dir = byColor === "w" ? -1 : 1;
+            if (r + dir === tr && (c - 1 === tc || c + 1 === tc)) return true;
+          } else if (type === "N") {
+            for (const [dr, dc] of [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]]) {
+              if (r + dr === tr && c + dc === tc) return true;
+            }
+          } else if (type === "K") {
+            if (Math.abs(r - tr) <= 1 && Math.abs(c - tc) <= 1) return true;
+          } else {
+            const dirs = type === "B" ? [[-1,-1],[-1,1],[1,-1],[1,1]] : type === "R" ? [[-1,0],[1,0],[0,-1],[0,1]] : [[-1,-1],[-1,1],[1,-1],[1,1],[-1,0],[1,0],[0,-1],[0,1]];
+            for (const [dr, dc] of dirs) {
+              let nr = r + dr, nc = c + dc;
+              while (inBounds(nr, nc)) {
+                if (nr === tr && nc === tc) return true;
+                if (board[nr]?.[nc]) break;
+                nr += dr; nc += dc;
+              }
+            }
+          }
         }
       }
       return false;
     }
     function pseudoMoves(board, r, c, castling = null) {
+      if (!Array.isArray(board) || !Array.isArray(board[r])) return [];
       const p = board[r][c]; if (!p) return [];
       const color = p[0], type = p[1], enemy = color === "w" ? "b" : "w", out = [];
-      const add = (nr, nc) => { if (!inBounds(nr, nc)) return false; const t = board[nr][nc]; if (!t) { out.push([nr, nc]); return true; } if (t[0] !== color) out.push([nr, nc]); return false; };
+      const add = (nr, nc) => { if (!inBounds(nr, nc)) return false; const t = board[nr]?.[nc]; if (!t) { out.push([nr, nc]); return true; } if (t[0] !== color) out.push([nr, nc]); return false; };
       const slide = (dirs) => { for (const [dr, dc] of dirs) { let nr = r + dr, nc = c + dc; while (add(nr, nc)) { nr += dr; nc += dc; } } };
       if (type === "P") {
         const dir = color === "w" ? -1 : 1, start = color === "w" ? 6 : 1;
-        if (inBounds(r + dir, c) && !board[r + dir][c]) { out.push([r + dir, c]); if (r === start && !board[r + 2 * dir][c]) out.push([r + 2 * dir, c]); }
-        for (const dc of [-1, 1]) { const nc = c + dc; if (inBounds(r + dir, nc) && board[r + dir][nc] && board[r + dir][nc][0] !== color) out.push([r + dir, nc]); }
+        if (inBounds(r + dir, c) && !board[r + dir]?.[c]) { out.push([r + dir, c]); if (r === start && !board[r + 2 * dir]?.[c]) out.push([r + 2 * dir, c]); }
+        for (const dc of [-1, 1]) { const nc = c + dc; if (inBounds(r + dir, nc) && board[r + dir]?.[nc] && board[r + dir][nc][0] !== color) out.push([r + dir, nc]); }
       } else if (type === "N") { for (const [dr, dc] of [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]]) add(r + dr, c + dc); }
       else if (type === "B") slide([[-1,-1],[-1,1],[1,-1],[1,1]]);
       else if (type === "R") slide([[-1,0],[1,0],[0,-1],[0,1]]);
@@ -861,17 +889,18 @@
         if (castling) {
           const homeRow = color === "w" ? 7 : 0;
           if (r === homeRow && c === 4 && !isSquareAttacked(board, homeRow, 4, enemy)) {
-            if (castling[color + "K"] && board[homeRow][7] === color + "R" && !board[homeRow][5] && !board[homeRow][6] && !isSquareAttacked(board, homeRow, 5, enemy) && !isSquareAttacked(board, homeRow, 6, enemy)) out.push([homeRow, 6]);
-            if (castling[color + "Q"] && board[homeRow][0] === color + "R" && !board[homeRow][1] && !board[homeRow][2] && !board[homeRow][3] && !isSquareAttacked(board, homeRow, 3, enemy) && !isSquareAttacked(board, homeRow, 2, enemy)) out.push([homeRow, 2]);
+            if (castling[color + "K"] && board[homeRow]?.[7] === color + "R" && !board[homeRow]?.[5] && !board[homeRow]?.[6] && !isSquareAttacked(board, homeRow, 5, enemy) && !isSquareAttacked(board, homeRow, 6, enemy)) out.push([homeRow, 6]);
+            if (castling[color + "Q"] && board[homeRow]?.[0] === color + "R" && !board[homeRow]?.[1] && !board[homeRow]?.[2] && !board[homeRow]?.[3] && !isSquareAttacked(board, homeRow, 3, enemy) && !isSquareAttacked(board, homeRow, 2, enemy)) out.push([homeRow, 2]);
           }
         }
       }
       return out;
     }
     function applyMoveOnBoard(board, fr, fc, tr, tc, castling = null) {
-      const next = board.map((row) => row.slice()), nextCastling = castling ? Object.assign({}, castling) : null;
-      const p = next[fr][fc]; if (!p) return { board: next, castling: nextCastling };
-      const captured = next[tr][tc]; next[tr][tc] = p; next[fr][fc] = null;
+      const safe = normalizeBoard(board);
+      const next = safe.map((row) => row.slice()), nextCastling = castling ? Object.assign({}, castling) : null;
+      const p = next[fr]?.[fc]; if (!p) return { board: next, castling: nextCastling };
+      const captured = next[tr]?.[tc]; next[tr][tc] = p; next[fr][fc] = null;
       if (p[1] === "K" && Math.abs(tc - fc) === 2) { if (tc === 6) { next[fr][5] = next[fr][7]; next[fr][7] = null; } else if (tc === 2) { next[fr][3] = next[fr][0]; next[fr][0] = null; } }
       if (p === "wP" && tr === 0) next[tr][tc] = "wQ";
       if (p === "bP" && tr === 7) next[tr][tc] = "bQ";
@@ -905,7 +934,8 @@
       });
     }
     function hasAnySafeMove(board, color, castling = game.castling) {
-      for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) { const p = board[r][c]; if (p && p[0] === color && getSafeLegalMoves(board, r, c, castling).length > 0) return true; }
+      const safeBoard = normalizeBoard(board);
+      for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) { const p = safeBoard[r][c]; if (p && p[0] === color && getSafeLegalMoves(safeBoard, r, c, castling).length > 0) return true; }
       return false;
     }
 
@@ -1206,8 +1236,15 @@
       const wrap = document.getElementById("board"); if (!wrap) return;
       game.board = normalizeBoard(game.board); game.castling = normalizeCastling(game.castling);
       const frag = document.createDocumentFragment(), flip = game.mode === "online" && game.myColor === "b";
-      const wInCheck = isKingInCheck(game.board, "w"), bInCheck = isKingInCheck(game.board, "b");
-      const wKing = findKing(game.board, "w"), bKing = findKing(game.board, "b");
+      let wInCheck = false, bInCheck = false, wKing = null, bKing = null;
+      try {
+        wKing = findKing(game.board, "w");
+        bKing = findKing(game.board, "b");
+        wInCheck = isKingInCheck(game.board, "w");
+        bInCheck = isKingInCheck(game.board, "b");
+      } catch (err) {
+        lastNetError = err?.message || "check_err";
+      }
 
       for (let vr = 0; vr < 8; vr++) for (let vc = 0; vc < 8; vc++) {
         const r = flip ? 7 - vr : vr, c = flip ? 7 - vc : vc;
@@ -1222,7 +1259,7 @@
           if (coachHint.tr === r && coachHint.tc === c) sq.classList.add("hint-to");
         }
         if (legalMoves.some(([lr, lc]) => lr === r && lc === c)) sq.classList.add("legal");
-        const piece = game.board[r][c]; if (piece) sq.innerHTML = pieceSvg(piece);
+        const piece = game.board[r]?.[c]; if (piece) sq.innerHTML = pieceSvg(piece);
         frag.appendChild(sq);
       }
       wrap.replaceChildren(frag);
